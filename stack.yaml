@@ -1,0 +1,82 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'CloudFormation template with S3 Bucket, SQS Queue, and SNS Topic'
+
+Resources:
+  MyS3Bucket:
+    Type: AWS::S3::Bucket
+    DependsOn: S3SNSTopicPolicy
+    Properties:
+      BucketName: !Sub 'backup-${AWS::AccountId}'
+      AccessControl: Private
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldObjects
+            Status: Enabled
+            ExpirationInDays: 3
+            NoncurrentVersionExpirationInDays: 3
+      NotificationConfiguration:
+        TopicConfigurations:
+          - Event: 's3:ObjectCreated:*'
+            Topic: !Ref MySNSTopic
+
+  MySQSQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: backup-queue
+      VisibilityTimeout: 30
+      MessageRetentionPeriod: 120960000
+      LongPollTime: 20
+
+
+  MySNSTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: backup-topic
+      DisplayName: SNS Topic For Backup Notifications
+
+  S3SNSTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref MySNSTopic
+      PolicyText:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: s3.amazonaws.com
+            Action: 'sns:Publish'
+            Resource: !Ref MySNSTopic
+
+  SNSToSQSSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      Protocol: sqs
+      TopicArn: !Ref MySNSTopic
+      Endpoint: !GetAtt MySQSQueue.Arn
+
+  SQSQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref MySQSQueue
+      PolicyText:
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: sns.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt MySQSQueue.Arn
+            Condition:
+              ArnEquals:
+                'aws:SourceArn': !Ref MySNSTopic
+
+Outputs:
+  S3BucketName:
+    Value: !Ref MyS3Bucket
+  SQSQueueUrl:
+    Value: !Ref MySQSQueue
+  SNSTopicArn:
+    Value: !Ref MySNSTopic
